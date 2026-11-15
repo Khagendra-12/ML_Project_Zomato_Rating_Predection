@@ -1,0 +1,5 @@
+Model,Features,Accuracy,Precision,Recall (Sensitivity),Specificity,F1,ROC-AUC
+Random Forest,without votes,0.801,0.551,0.678,0.837,0.608,0.836
+Random Forest,with votes (leaky),0.865,0.654,0.866,0.865,0.745,0.941
+XGBoost,without votes,0.79,0.53,0.699,0.817,0.603,0.827
+XGBoost,with votes (leaky),0.864,0.647,0.884,0.858,0.748,0.942

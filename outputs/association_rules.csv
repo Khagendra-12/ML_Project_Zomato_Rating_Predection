@@ -1,0 +1,79 @@
+rule,support,confidence,lift
+Street Food  →  Mithai,0.015,0.246,11.302
+Mithai  →  Street Food,0.015,0.669,11.302
+Italian  →  Pizza,0.011,0.256,7.25
+Pizza  →  Italian,0.011,0.324,7.25
+Desserts  →  Ice Cream,0.024,0.239,6.372
+Ice Cream  →  Desserts,0.024,0.644,6.372
+Desserts  →  Bakery,0.03,0.302,5.251
+Bakery  →  Desserts,0.03,0.531,5.251
+Italian  →  Continental,0.017,0.37,4.877
+Continental  →  Italian,0.017,0.218,4.877
+Kebab  →  Biryani,0.013,0.68,4.869
+Italian  →  Cafe,0.013,0.286,4.776
+Cafe  →  Italian,0.013,0.214,4.776
+Andhra  →  Biryani + North Indian,0.012,0.302,4.045
+Chinese + Street Food  →  South Indian,0.01,0.716,3.779
+Ice Cream  →  Beverages,0.013,0.348,3.751
+Andhra + North Indian  →  Biryani,0.012,0.523,3.746
+Andhra  →  Biryani,0.02,0.509,3.646
+Continental  →  Cafe,0.016,0.207,3.447
+Cafe  →  Continental,0.016,0.262,3.447
+Burger  →  Fast Food,0.019,0.578,3.379
+Thai  →  Chinese,0.013,0.816,2.839
+North Indian + Seafood  →  Chinese,0.015,0.81,2.816
+South Indian + Street Food  →  Chinese,0.01,0.754,2.624
+Kerala  →  South Indian,0.012,0.462,2.437
+North Indian + Street Food  →  South Indian,0.01,0.458,2.416
+Desserts  →  Beverages,0.022,0.217,2.342
+Beverages  →  Desserts,0.022,0.237,2.342
+Chinese  →  North Indian + South Indian,0.065,0.226,2.309
+North Indian + South Indian  →  Chinese,0.065,0.664,2.309
+Rolls  →  Fast Food,0.012,0.393,2.3
+Momos  →  Chinese,0.014,0.65,2.261
+Andhra + North Indian  →  Chinese,0.014,0.634,2.206
+Seafood  →  Chinese + North Indian,0.015,0.473,2.193
+Chinese + Mughlai  →  North Indian,0.012,0.862,2.139
+Chinese + Street Food  →  North Indian,0.012,0.847,2.101
+Chinese + South Indian  →  North Indian,0.065,0.84,2.085
+Biryani + Chinese  →  North Indian,0.039,0.825,2.046
+Seafood  →  Chinese,0.018,0.584,2.031
+Chinese + Seafood  →  North Indian,0.015,0.81,2.009
+Andhra + Chinese  →  North Indian,0.014,0.805,1.996
+Mughlai  →  North Indian,0.024,0.789,1.957
+South Indian + Street Food  →  North Indian,0.01,0.778,1.932
+Pizza  →  Fast Food,0.012,0.329,1.923
+Beverages  →  Fast Food,0.03,0.324,1.894
+North Indian  →  Chinese,0.216,0.535,1.861
+Chinese  →  North Indian,0.216,0.75,1.861
+North Indian + Street Food  →  Chinese,0.012,0.525,1.825
+Mughlai  →  Chinese + North Indian,0.012,0.392,1.816
+Chinese + Continental  →  North Indian,0.018,0.727,1.804
+Biryani + North Indian  →  Chinese,0.039,0.518,1.802
+Continental + North Indian  →  Chinese,0.018,0.507,1.762
+Mughlai + North Indian  →  Chinese,0.012,0.497,1.727
+Andhra  →  Chinese + North Indian,0.014,0.366,1.7
+South Indian  →  Chinese + North Indian,0.065,0.344,1.594
+Chinese + North Indian  →  South Indian,0.065,0.302,1.594
+Andhra  →  Chinese,0.018,0.455,1.584
+Mughlai  →  Chinese,0.014,0.454,1.58
+Chinese + Fast Food  →  North Indian,0.015,0.594,1.475
+Andhra + Biryani  →  North Indian,0.012,0.593,1.473
+Fast Food + North Indian  →  Chinese,0.015,0.419,1.457
+Seafood  →  North Indian,0.018,0.584,1.449
+Andhra  →  North Indian,0.022,0.578,1.433
+South Indian  →  Chinese,0.078,0.409,1.423
+Chinese  →  South Indian,0.078,0.27,1.423
+Cafe  →  Fast Food,0.014,0.239,1.398
+Biryani  →  North Indian,0.075,0.535,1.327
+Arabian  →  North Indian,0.01,0.526,1.306
+Biryani  →  Chinese + North Indian,0.039,0.277,1.286
+South Indian  →  North Indian,0.098,0.518,1.285
+North Indian  →  South Indian,0.098,0.243,1.285
+Street Food  →  Fast Food,0.012,0.205,1.201
+Street Food  →  South Indian,0.013,0.226,1.191
+Continental  →  North Indian,0.036,0.476,1.182
+Biryani  →  Chinese,0.047,0.336,1.169
+Continental  →  Chinese,0.025,0.332,1.154
+Biryani + South Indian  →  North Indian,0.011,0.453,1.125
+Continental  →  Chinese + North Indian,0.018,0.241,1.119

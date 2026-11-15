@@ -1,0 +1,19 @@
+# Python 3.10 - 3.12 recommended
+pandas>=2.2
+numpy>=1.26
+scipy>=1.13
+scikit-learn>=1.5
+xgboost>=2.1
+mlxtend>=0.23
+matplotlib>=3.8
+seaborn>=0.13
+networkx>=3.2
+joblib>=1.4
+jinja2>=3.1
+requests>=2.31
+jupyter
+nbformat
+# Deep learning section of the notebook only (the Streamlit app does NOT need it)
+tensorflow>=2.16
+# Streamlit demo app
+streamlit>=1.50

@@ -1,0 +1,12 @@
+# Large files
+data/zomato.csv
+models/*.joblib
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+zmlpr/
+.env
+.ipynb_checkpoints/

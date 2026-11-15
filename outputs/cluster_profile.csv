@@ -1,0 +1,5 @@
+segment,restaurants,avg_rating,avg_cost,median_votes,avg_votes,label
+0,3588,3.85,437.01,94.0,157.07,Mid-range · steady · decent
+1,3432,3.37,337.42,11.0,15.21,Budget · low-visibility · weak-rated
+2,1475,4.14,1200.44,600.0,1047.66,Premium · high-footfall · top-rated
+3,985,2.92,581.71,74.0,128.3,Mid-range · steady · weak-rated

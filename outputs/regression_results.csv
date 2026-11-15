@@ -1,0 +1,6 @@
+Model,RMSE,MAE,R2,Correlation
+Simple Linear (cost only),0.41,0.322,0.084,0.291
+Multiple Linear,0.368,0.287,0.26,0.511
+Polynomial (degree 6),0.367,0.286,0.264,0.515
+Ridge (L2),0.368,0.287,0.26,0.511
+Lasso (L1),0.368,0.287,0.261,0.513
