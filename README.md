@@ -20,8 +20,8 @@ For a demo using the original project's `outputs/rated_restaurants_segmented.csv
 ### Presentation and Market Explorer
 
 Open `zomato_ml_project.ipynb` to view the presentation charts and the full-data experiment.
-The notebook uses the saved research reports by default. Set `RETRAIN = True` to rerun the experiment
-when the Kaggle CSV is available.
+Use **Restart Kernel and Run All** to train in stages when the Kaggle CSV is present.
+Set `RETRAIN = False` to present the saved reports without retraining. The terminal command remains available.
 
 The app’s **Market Explorer** ranks localities by listed cuisine supply, checks competitors by
 cuisine and cost for two, compares two cuisines, and shows cuisine pairings. It uses the saved
@@ -42,7 +42,7 @@ For full training, provide `data/bangalore_geocodes.csv` with headers `address,l
 - Ridge and mean baselines accompany Optuna-tuned random forest, CatBoost and LightGBM. A Ridge stack trains on group-disjoint out-of-fold predictions. Model selection uses RMSE and average precision (AP, a PR-AUC summary). The held-out results include AP, Brier, ROC AUC, precision–recall and reliability plots.
 - Split conformal regression uses the largest calibration residual within each brand to target 90% simultaneous coverage for exchangeable brands. The report includes observed outlet and brand coverage and interval width. Prediction intervals are clipped to the rating scale.
 - SHAP uses permutation approximation on a small training sample and a training background. Clustering compares KMeans, diagonal GMM and HDBSCAN on the same sample of up to 2,200 profiles. Stability is measured by adjusted Rand index on overlapping 85% subsamples with varying seeds. Silhouette and Davies–Bouldin exclude HDBSCAN noise. Use the assigned fraction alongside those metrics. KMeans provides six app segments and can directly assign new profiles.
-- Cold-start export includes all deduplicated rows without a numeric rating. The review-text experiment strips explicit rating markers, fits TF–IDF and Ridge on training brands, and evaluates reviewed outlets from held-out brands.
+- Cold-start export includes all deduplicated rows without a numeric rating. The review-text experiment strips explicit rating markers, compares profile-only CatBoost, text-only Ridge, and combined profile + text Ridge on identical reviewed outlets using brand-grouped CV and a held-out test.
 
 <!-- results:start -->
 ## Latest run
@@ -95,12 +95,14 @@ Coordinate coverage: 0.0%. Cold-start predictions: 2,990.
 | Mean interval width | 1.1926 |
 | Conformal radius | 0.5964 |
 
-| Post-opening comparison | Test RMSE | Test MAE | Test R² | CV RMSE mean ± SD | Train | Test |
+| Post-opening comparison | Test R² | Test RMSE | Test MAE | CV RMSE | Train | Test |
 |---|---:|---:|---:|---:|---:|---:|
-| Profile-only CatBoost | 0.3641 | 0.2816 | 0.2691 | 0.3820 ± 0.0102 | 5811 | 1689 |
-| Review TF-IDF + Ridge | 0.3051 | 0.2325 | 0.4867 | 0.3153 ± 0.0096 | 5811 | 1689 |
-| Profile + review TF-IDF + Ridge | 0.3033 | 0.2310 | 0.4928 | 0.3137 ± 0.0083 | 5811 | 1689 |
-| Mean baseline | 0.4264 | 0.3339 | -0.0026 | 0.4348 ± 0.0123 | 5811 | 1689 |
+| Profile-only CatBoost | 0.2691 | 0.3641 | 0.2816 | 0.3820 | 5811 | 1689 |
+| Review TF-IDF + Ridge | 0.4867 | 0.3051 | 0.2325 | 0.3153 | 5811 | 1689 |
+| Profile + review TF-IDF + Ridge | 0.4928 | 0.3033 | 0.2310 | 0.3137 | 5811 | 1689 |
+| Mean baseline | -0.0026 | 0.4264 | 0.3339 | 0.4348 | 5811 | 1689 |
+
+All rows use the same reviewed outlets. Reviews are available after opening.
 <!-- results:end -->
 
 ## Limitations

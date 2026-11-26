@@ -117,7 +117,7 @@ with tab_market:
 with tab_models:
     st.subheader('Repeated brand-grouped cross-validation')
     table('cv.csv')
-    st.subheader('Held-out brands')
+    st.subheader('Profile-only held-out results')
     table('heldout.csv')
     show_img('classification')
     st.subheader('SHAP feature attribution')
@@ -125,6 +125,11 @@ with tab_models:
     reviews = read_csv(RESEARCH + 'review_experiment.csv')
     if reviews is not None:
         st.subheader('Post-opening review-text experiment')
+        st.caption('The comparison uses the same reviewed outlets for all models. Reviews are available after opening.')
+        if 'CV RMSE' in reviews and reviews['CV RMSE'].notna().any():
+            best = reviews.loc[reviews['CV RMSE'].idxmin()]
+            st.metric('Held-out R² of best CV model', f"{best['R²']:.4f}")
+            st.caption(f"{best['Model']} · {int(best['Test']):,} held-out reviewed outlets")
         st.dataframe(reviews, hide_index=True, **STRETCH)
 
 with tab_seg:

@@ -17,6 +17,8 @@ from catboost import CatBoostRegressor
 from lightgbm import LGBMRegressor
 from sklearn.base import clone
 from sklearn.calibration import CalibrationDisplay
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
 from sklearn.cluster import HDBSCAN, KMeans
 from sklearn.dummy import DummyClassifier, DummyRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
@@ -28,11 +30,11 @@ from sklearn.metrics import (
     roc_auc_score, root_mean_squared_error, silhouette_score,
 )
 from sklearn.mixture import GaussianMixture
-from sklearn.model_selection import GroupKFold, GroupShuffleSplit, cross_val_predict
+from sklearn.model_selection import GridSearchCV, GroupKFold, GroupShuffleSplit, cross_val_predict
 from sklearn.neighbors import BallTree
 from sklearn.pipeline import make_pipeline
 
-from research_features import COORDINATES, intervals, labels, predict_rating, profile_pipeline, stack_predict
+from research_features import COORDINATES, ProfileFeatures, intervals, labels, predict_rating, profile_pipeline, stack_predict
 from utils import normalize_brand, parse_cost, parse_rate
 
 ROOT = Path(__file__).resolve().parent
@@ -45,7 +47,7 @@ SEED = 42
 COVERAGE = .90
 
 
-def load_profiles(demo):
+def read_listings(demo=False):
     if demo:
         df = pd.read_csv(EXPORT, usecols=['name', 'cost', 'rating', 'cuisines', 'location'])
         df['address'] = ''
@@ -57,6 +59,12 @@ def load_profiles(demo):
                    'book_table', 'approx_cost(for two people)', 'listed_in(type)', 'reviews_list']
         df = pd.read_csv(RAW, usecols=columns).rename(columns={
             'approx_cost(for two people)': 'cost', 'listed_in(type)': 'listed_type'})
+    return df
+
+
+def clean_profiles(raw, demo=False):
+    df = raw.copy()
+    if not demo:
         df['rating'] = df['rate'].map(parse_rate).where(lambda values: values.between(1, 5))
         df['cost'] = df['cost'].map(parse_cost)
 
@@ -86,6 +94,10 @@ def load_profiles(demo):
     if GEOCODES.exists() and not demo:
         df = add_coordinates(df)
     return df
+
+
+def load_profiles(demo=False):
+    return clean_profiles(read_listings(demo), demo)
 
 
 def add_coordinates(df):
@@ -272,146 +284,65 @@ def profile_segments(df):
 
 
 def review_experiment(train, test):
-    """Compare profile, text, and combined regression on the same reviewed outlets."""
-    from sklearn.compose import ColumnTransformer
-    from sklearn.impute import SimpleImputer
-    from sklearn.model_selection import GridSearchCV
-
-    from research_features import ProfileFeatures
-
-    if "reviews_list" not in train.columns:
+    """Compare all candidates on the same brands and reviewed outlets."""
+    if 'reviews_list' not in train:
         return None
-
-    def scrub(values):
-        text = values.fillna("")
-        patterns = (
-            r"(?i)\brated\s*[:=-]?\s*[0-5](?:\.\d+)?\b",
-            r"(?i)\b[0-5](?:\.\d+)?\s*(?:/\s*5|out of 5|stars?)\b",
-            r"(?i)\b[0-5]\s*[-–]\s*[0-5]\s*stars?\b",
-        )
-        for pattern in patterns:
-            text = text.str.replace(pattern, " ", regex=True)
-        return text
 
     def reviewed_rows(frame):
-        cleaned = scrub(frame["reviews_list"])
-        # TF-IDF's default tokenizer keeps words of two or more characters.
-        has_words = cleaned.str.contains(r"\b\w\w+\b", regex=True)
-        reviewed = frame.loc[has_words].copy()
-        reviewed["review_text"] = cleaned.loc[has_words]
-        return reviewed.reset_index(drop=True)
+        cleaned = (frame['reviews_list'].fillna('')
+                   .str.replace(r'(?i)\brated\s*[:=-]?\s*[0-5](?:\.\d+)?\b', ' ', regex=True)
+                   .str.replace(r'(?i)\b[0-5](?:\.\d+)?\s*(?:/\s*5|out of 5|stars?)\b', ' ', regex=True)
+                   .str.replace(r'(?i)\b[0-5]\s*[-–]\s*[0-5]\s*stars?\b', ' ', regex=True))
+        keep = cleaned.str.contains(r'\b\w\w+\b', regex=True)
+        return frame.loc[keep].assign(review_text=cleaned.loc[keep]).reset_index(drop=True)
 
-    X_train = reviewed_rows(train)
-    X_test = reviewed_rows(test)
-    if X_train["brand"].nunique() < 4 or len(X_test) < 2:
+    X, validation = reviewed_rows(train), reviewed_rows(test)
+    if X['brand'].nunique() < 4 or len(validation) < 2:
         return None
+    y = X['rating'].to_numpy()
+    actual = validation['rating'].to_numpy()
+    folds = list(grouped_folds(X, repeats=2))
 
-    y_train = X_train["rating"].to_numpy()
-    y_test = X_test["rating"].to_numpy()
-    folds = list(grouped_folds(X_train, repeats=2))
+    def text_features():
+        return TfidfVectorizer(min_df=2, max_features=25_000, ngram_range=(1, 2), sublinear_tf=True)
 
-    def text_vectorizer():
-        return TfidfVectorizer(
-            min_df=2,
-            max_features=25_000,
-            ngram_range=(1, 2),
-            sublinear_tf=True,
-        )
-
-    # ProfileFeatures needs the brand for its internal grouped target encoding.
-    # It uses it to define folds and does not emit the brand as a feature.
-    from research_features import COORDINATES
-
-    profile_columns = [
-        "brand", "cost", "cuisines", "rest_type", "listed_type", "location",
-        "online_order", "book_table", "brand_outlet_count", *COORDINATES,
+    columns = ['brand', 'cost', 'cuisines', 'rest_type', 'listed_type', 'location',
+               'online_order', 'book_table', 'brand_outlet_count', *COORDINATES]
+    profile = make_pipeline(ProfileFeatures(), SimpleImputer(strategy='median', keep_empty_features=True))
+    text = ColumnTransformer([('text', text_features(), 'review_text')])
+    combined = ColumnTransformer(
+        [('text', text_features(), 'review_text'), ('profile', profile, columns)], sparse_threshold=1.0)
+    alphas = {'ridge__alpha': [1, 3, 10, 30, 100]}
+    candidates = [
+        ('Profile-only CatBoost', profile_pipeline(CatBoostRegressor(
+            iterations=140, random_seed=SEED, thread_count=2, verbose=False, allow_writing_files=False)),
+         {'model__depth': [4, 6, 7], 'model__learning_rate': [.05, .10]}),
+        ('Review TF-IDF + Ridge', make_pipeline(text, Ridge(solver='lsqr')), alphas),
+        ('Profile + review TF-IDF + Ridge', make_pipeline(combined, Ridge(solver='lsqr')), alphas),
     ]
 
-    profile_transformer = make_pipeline(
-        ProfileFeatures(),
-        SimpleImputer(strategy="median", keep_empty_features=True),
-    )
-    combined_features = ColumnTransformer(
-        [
-            ("text", text_vectorizer(), "review_text"),
-            ("profile", profile_transformer, profile_columns),
-        ],
-        sparse_threshold=1.0,
-    )
+    def score(model, features, target):
+        return -root_mean_squared_error(target, predict_rating(model, features))
 
-    candidates = {
-        "Profile-only CatBoost": (
-            profile_pipeline(CatBoostRegressor(
-                iterations=140,
-                random_seed=SEED,
-                thread_count=2,
-                verbose=False,
-                allow_writing_files=False,
-            )),
-            {"model__depth": [4, 6, 7], "model__learning_rate": [.05, .10]},
-        ),
-        "Review TF-IDF + Ridge": (
-            make_pipeline(
-                ColumnTransformer([("text", text_vectorizer(), "review_text")]),
-                Ridge(solver="lsqr"),
-            ),
-            {"ridge__alpha": [1, 3, 10, 30, 100]},
-        ),
-        "Profile + review TF-IDF + Ridge": (
-            make_pipeline(combined_features, Ridge(solver="lsqr")),
-            {"ridge__alpha": [1, 3, 10, 30, 100]},
-        ),
-    }
+    searches = []
+    for name, estimator, params in candidates:
+        print(f'Tuning reviewed-outlet model: {name}', flush=True)
+        search = GridSearchCV(estimator, params, cv=folds, scoring=score, error_score='raise')
+        searches.append((name, search.fit(X, y)))
 
-    def neg_clipped_rmse(estimator, features, actual):
-        return -root_mean_squared_error(actual, predict_rating(estimator, features))
-
-    searches = {}
-    for name, (estimator, params) in candidates.items():
-        print(f"Tuning reviewed-outlet model: {name}", flush=True)
-        search = GridSearchCV(
-            estimator,
-            param_grid=params,
-            scoring=neg_clipped_rmse,
-            cv=folds,
-            refit=True,
-            n_jobs=1,
-            error_score="raise",
-        )
-        searches[name] = search.fit(X_train, y_train)
-
-    # All hyperparameters have been selected before scoring the holdout.
     results = []
-    for name, search in searches.items():
-        results.append({
-            "Model": name,
-            **regression_scores(y_test, predict_rating(search.best_estimator_, X_test)),
-            "Train": len(X_train),
-            "Test": len(X_test),
-            "CV RMSE": -search.best_score_,
-            "CV RMSE SD": search.cv_results_["std_test_score"][search.best_index_],
-            "Best parameters": json.dumps(search.best_params_, sort_keys=True),
-        })
-
-    baseline_cv = [
-        root_mean_squared_error(
-            y_train[val_idx],
-            np.full(len(val_idx), y_train[fit_idx].mean()),
-        )
-        for fit_idx, val_idx in folds
-    ]
-    results.append({
-        "Model": "Mean baseline",
-        **regression_scores(y_test, np.full(len(y_test), y_train.mean())),
-        "Train": len(X_train),
-        "Test": len(X_test),
-        "CV RMSE": np.mean(baseline_cv),
-        "CV RMSE SD": np.std(baseline_cv),
-        "Best parameters": "",
-    })
-
+    for name, search in searches:
+        results.append({'Model': name, **regression_scores(actual, predict_rating(search, validation)),
+                        'Train': len(X), 'Test': len(validation), 'CV RMSE': -search.best_score_,
+                        'CV RMSE SD': search.cv_results_['std_test_score'][search.best_index_],
+                        'Best parameters': json.dumps(search.best_params_, sort_keys=True)})
+    baseline = [root_mean_squared_error(y[b], np.full(len(b), y[a].mean())) for a, b in folds]
+    results.append({'Model': 'Mean baseline', **regression_scores(actual, np.full(len(actual), y.mean())),
+                    'Train': len(X), 'Test': len(validation), 'CV RMSE': np.mean(baseline),
+                    'CV RMSE SD': np.std(baseline), 'Best parameters': ''})
     frame = pd.DataFrame(results)
-    frame.to_csv(OUT / "review_experiment.csv", index=False)
+    OUT.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(OUT / 'review_experiment.csv', index=False)
     return frame
 
 
@@ -431,17 +362,12 @@ def write_results(cv, heldout, meta, reviews):
     lines.extend(['', '| Held-out result | Value |', '|---|---:|'])
     lines.extend(f'| {key} | {value:.4f} |' for key, value in heldout.items())
     if reviews is not None:
-        lines.extend([
-            '',
-            '| Post-opening comparison | Test RMSE | Test MAE | Test R² | CV RMSE mean ± SD | Train | Test |',
-            '|---|---:|---:|---:|---:|---:|---:|',
-        ])
+        lines.extend(['', '| Post-opening comparison | Test R² | Test RMSE | Test MAE | CV RMSE | Train | Test |',
+                      '|---|---:|---:|---:|---:|---:|---:|'])
         for row in reviews.to_dict('records'):
-            lines.append(
-                f"| {row['Model']} | {row['RMSE']:.4f} | {row['MAE']:.4f} | "
-                f"{row['R²']:.4f} | {row['CV RMSE']:.4f} ± {row['CV RMSE SD']:.4f} | "
-                f"{row['Train']} | {row['Test']} |"
-            )
+            lines.append(f"| {row['Model']} | {row['R²']:.4f} | {row['RMSE']:.4f} | "
+                         f"{row['MAE']:.4f} | {row['CV RMSE']:.4f} | {row['Train']} | {row['Test']} |")
+        lines.extend(['', 'All rows use the same reviewed outlets. Reviews are available after opening.'])
     readme = ROOT / 'README.md'
     start, end = '<!-- results:start -->', '<!-- results:end -->'
     if readme.exists():
@@ -452,10 +378,7 @@ def write_results(cv, heldout, meta, reviews):
             readme.write_text(head + start + '\n' + '\n'.join(lines) + '\n' + end + tail, encoding='utf-8')
 
 
-def run(demo=False, trials=4, repeats=2, jobs=2):
-    OUT.mkdir(parents=True, exist_ok=True)
-    BUNDLE.parent.mkdir(parents=True, exist_ok=True)
-    df = load_profiles(demo)
+def split_profiles(df):
     rated = df[df['rating'].notna()].copy()
     # Pick the fixed test fold before creating development CV or tuning models.
     dev_idx, test_idx = next(grouped_folds(rated, 1, count=5))
@@ -463,6 +386,11 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
     train_idx, cal_idx = next(GroupShuffleSplit(n_splits=1, test_size=.23, random_state=SEED)
                               .split(dev, groups=dev['brand']))
     train, cal = dev.iloc[train_idx], dev.iloc[cal_idx]
+    return train, cal, test
+
+
+def fit_profile_models(train, trials=4, repeats=2, jobs=2):
+    OUT.mkdir(parents=True, exist_ok=True)
     y = train['rating'].to_numpy()
     z = (y >= 4).astype(int)
     folds = list(grouped_folds(train, repeats))
@@ -484,6 +412,14 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
     reg = fit_stack(regressors[reg_name], train, y) if stack else regressors[reg_name].fit(train, y)
     clf = classifiers[clf_name].fit(train, z)
 
+    print(f'Selected {reg_name} and {clf_name}', flush=True)
+    return {'regressor': reg, 'classifier': clf, 'reg_name': reg_name,
+            'clf_name': clf_name, 'stack': stack, 'cv': cv}
+
+
+def calibrate_models(models, cal):
+    reg, clf = models['regressor'], models['classifier']
+    stack = models['stack']
     rating = stack_predict if stack else predict_rating
     # Max residual per brand gives one exchangeable score per calibration group.
     residual = np.abs(cal['rating'].to_numpy() - rating(reg, cal))
@@ -494,6 +430,13 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
     cal_scores = clf.predict_proba(cal)[:, 1].reshape(-1, 1)
     calibrator = LogisticRegression().fit(cal_scores, cal['rating'].ge(4))
 
+    return radius, calibrator
+
+
+def evaluate_holdout(models, test, radius, calibrator):
+    reg, clf = models['regressor'], models['classifier']
+    clf_name = models['clf_name']
+    rating = stack_predict if models['stack'] else predict_rating
     # Evaluate the frozen profile models on held-out brands.
     actual = test['rating'].to_numpy()
     is_high = actual >= 4
@@ -523,13 +466,19 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
     fig.savefig(OUT / 'classification.png', dpi=135)
     plt.close(fig)
 
-    print(f'Selected {reg_name} and {clf_name}. Generating SHAP and segment reports.', flush=True)
-    explain(reg, train, stack)
-    segments = profile_segments(df)
-    reviews = review_experiment(train, test)
+    return heldout
+
+
+def export_run(df, train, cal, test, models, radius, calibrator, heldout,
+               segments, reviews, demo=False):
+    OUT.mkdir(parents=True, exist_ok=True)
+    BUNDLE.parent.mkdir(parents=True, exist_ok=True)
+    reg, clf = models['regressor'], models['classifier']
+    reg_name, clf_name = models['reg_name'], models['clf_name']
+    stack, cv = models['stack'], models['cv']
+    rating = stack_predict if stack else predict_rating
     if reviews is None:
         (OUT / 'review_experiment.csv').unlink(missing_ok=True)
-
     cold = df[df['rating'].isna()]
     cold_result = cold[['name', 'address', 'location', 'rate']].copy()
     cold_pred = rating(reg, cold) if len(cold) else np.empty(0)
@@ -539,8 +488,8 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
 
     meta = {
         'source': 'Bundled rated export (demo, reduced fields)' if demo else 'Full Kaggle CSV',
-        'outlets': len(df), 'rated': len(rated), 'training': len(train),
-        'calibration': len(cal), 'test': len(test), 'prevalence': float(is_high.mean()),
+        'outlets': len(df), 'rated': int(df['rating'].notna().sum()), 'training': len(train),
+        'calibration': len(cal), 'test': len(test), 'prevalence': float(test['rating'].ge(4).mean()),
         'coordinate_fraction': float(df['lat'].notna().mean()), 'cold_start': len(cold),
         'regressor': reg_name, 'classifier': clf_name, 'radius': radius, 'stack': stack,
         'locations': sorted(df['location'].unique()), 'listed_types': sorted(df['listed_type'].unique()),
@@ -556,7 +505,25 @@ def run(demo=False, trials=4, repeats=2, jobs=2):
     finally:
         path.unlink(missing_ok=True)
     write_results(cv, heldout, meta, reviews)
+    return meta
+
+
+def run(demo=False, trials=4, repeats=2, jobs=2):
+    df = load_profiles(demo)
+    train, cal, test = split_profiles(df)
+    models = fit_profile_models(train, trials, repeats, jobs)
+    radius, calibrator = calibrate_models(models, cal)
+    heldout = evaluate_holdout(models, test, radius, calibrator)
+    reviews = review_experiment(train, test)
+    explain(models['regressor'], train, models['stack'])
+    segments = profile_segments(df)
+    meta = export_run(df, train, cal, test, models, radius, calibrator,
+                      heldout, segments, reviews, demo)
+    print('Profile-only held-out results')
     print(pd.Series(heldout).to_string(), flush=True)
+    if reviews is not None:
+        print('Post-opening comparison on common reviewed outlets')
+        print(reviews.drop(columns='Best parameters').to_string(index=False), flush=True)
     return meta
 
 
