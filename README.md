@@ -17,6 +17,20 @@ Place the unzipped Kaggle Bengaluru CSV at `data/zomato.csv` before full trainin
 
 For a demo using the original project's `outputs/rated_restaurants_segmented.csv`, pass `--demo` to the training command. This export supplies rated profiles with fewer input fields. Use `--trials 12` for a longer Optuna search, `--repeats 3` for extra CV repeats, or `--jobs 1` to reduce CPU use. Each run rewrites the research artifacts and reports.
 
+### Presentation and Market Explorer
+
+Open `zomato_ml_project.ipynb` to view the presentation charts and the full-data experiment.
+The notebook uses the saved research reports by default. Set `RETRAIN = True` to rerun the experiment
+when the Kaggle CSV is available.
+
+The app’s **Market Explorer** ranks localities by listed cuisine supply, checks competitors by
+cuisine and cost for two, compares two cuisines, and shows cuisine pairings. It uses the saved
+`outputs/research/segments.csv` and works before model training if that report is present.
+For dish-level ideas, add `data/zomato.csv` and enable **Look up dish mentions**. The app uses the
+`dish_liked` field from the Kaggle listing. A multi-cuisine outlet may list dishes from any of its cuisines.
+
+These tools describe historical listing supply. They cannot estimate current demand or profitability.
+
 ### Add Bangalore geocodes
 
 For full training, provide `data/bangalore_geocodes.csv` with headers `address,lat,lon`. Use geocoded addresses from the raw Bangalore CSV, with coordinates in decimal degrees. Match the full address, including any punctuation. Address matching ignores case and surrounding whitespace. Training computes the number of other matched outlets within 1 km using haversine distance. Missing coordinates are imputed within training folds when coordinates exist. Coordinate features are inactive if no valid matches are available. The Chandigarh OSM CSV is visualized separately in the app. Refresh it with `python scripts/collect_chandigarh_osm.py`.

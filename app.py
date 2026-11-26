@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from market_explorer import render_market_explorer
 from research_features import COORDINATES, intervals, predict_rating, stack_predict
 
 ROOT = Path(__file__).resolve().parent
@@ -44,65 +45,74 @@ def table(name):
 
 st.title('Zomato Restaurant Intelligence')
 bundle = ROOT / 'models/research.joblib'
-if not bundle.exists():
-    st.error('Run `python train_research.py` to train the models, or add `--demo` to use the bundled rated export.')
-    st.stop()
+artifacts = None
+load_error = None
+if bundle.exists():
+    try:
+        artifacts = load_artifacts(bundle.stat().st_mtime_ns)
+    except (ImportError, AttributeError, ValueError, OSError) as error:
+        load_error = str(error)
 
-try:
-    artifacts = load_artifacts(bundle.stat().st_mtime_ns)
-except (ImportError, AttributeError, ValueError, OSError) as error:
-    st.error(f'Model load failed. Install requirements and rerun training. {error}')
-    st.stop()
-
-meta = artifacts['meta']
-reg, clf = artifacts['regressor'], artifacts['classifier']
-st.caption(f"{meta['source']} · {meta['rated']:,} rated outlets · {meta['regressor']} · {meta['classifier']}")
-tab_pred, tab_models, tab_seg, tab_cold, tab_rules, tab_chd = st.tabs(
-    ['Predict', 'Model results', 'Segments', 'Cold start', 'Cuisine rules', 'Chandigarh'])
+meta = artifacts['meta'] if artifacts else {'cuisines': []}
+if artifacts:
+    st.caption(f"{meta['source']} · {meta['rated']:,} rated outlets · {meta['regressor']} · {meta['classifier']}")
+else:
+    st.caption('Explore saved results and restaurant listings.')
+tab_pred, tab_market, tab_models, tab_seg, tab_cold, tab_rules, tab_chd = st.tabs(
+    ['Predict', 'Market Explorer', 'Model results', 'Segments', 'Cold start', 'Cuisine rules', 'Chandigarh'])
 
 with tab_pred:
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        cost = st.number_input('Cost for two (₹)', min_value=0, value=500, step=50)
-        count = st.number_input('Brand outlet count', min_value=1, value=1, step=1)
-        online = st.checkbox('Online ordering', value=True)
-        book = st.checkbox('Table booking')
-    with c2:
-        cuisines = st.multiselect('Cuisines', meta['cuisines'],
-                                  default=[c for c in ('North Indian', 'Chinese') if c in meta['cuisines']])
-        rest_type = st.multiselect('Restaurant types', meta['rest_types'])
-        listed_type = st.selectbox('Listing type', [''] + [t for t in meta['listed_types'] if t],
-                                   format_func=lambda s: s or 'Unknown')
-    with c3:
-        location = st.selectbox('Bangalore locality', meta['locations'],
-                                format_func=lambda s: s or 'Unknown')
-        coords = dict.fromkeys(COORDINATES, np.nan)
-        if meta['coordinate_fraction'] and st.checkbox('Enter known coordinates'):
-            coords['lat'] = st.number_input('Latitude', 12.5, 13.5, 12.97, format='%.5f')
-            coords['lon'] = st.number_input('Longitude', 77.0, 78.2, 77.59, format='%.5f')
-            coords['restaurants_1km'] = st.number_input('Other mapped outlets within 1 km',
-                                                        min_value=0, value=None, step=1)
-    row = pd.DataFrame([{
-        'cost': cost, 'cuisines': ', '.join(cuisines), 'rest_type': ', '.join(rest_type),
-        'listed_type': listed_type, 'location': location, 'brand_outlet_count': count,
-        'online_order': int(online), 'book_table': int(book), **coords,
-    }])
-    predict = stack_predict if meta['stack'] else predict_rating
-    prediction = predict(reg, row)
-    low, high = intervals(prediction, meta['radius'])
-    raw = clf.predict_proba(row)[:, 1]
-    p = artifacts['calibrator'].predict_proba(raw.reshape(-1, 1))[0, 1]
-    segment = artifacts['segments'].predict(row)[0] + 1
-    m1, m2, m3 = st.columns(3)
-    m1.metric('Predicted rating', f'{prediction[0]:.2f} / 5')
-    m2.metric('Probability of rating ≥ 4.0', f'{p:.0%}')
-    m3.metric('Profile segment', int(segment))
-    st.caption(f'90% conformal interval {low[0]:.2f}–{high[0]:.2f} · Coverage may vary for new outlets.')
-    grid = np.arange(100, 3100, 100)
-    sweep = pd.concat([row] * len(grid), ignore_index=True).assign(cost=grid)
-    st.subheader('Predicted rating by cost')
-    st.line_chart(pd.DataFrame({'Cost for two (₹)': grid, 'Predicted rating': predict(reg, sweep)}),
-                  x='Cost for two (₹)', y='Predicted rating')
+    if not artifacts:
+        st.info('Run python train_research.py to enable predictions.')
+        if load_error:
+            st.error(f'Model load failed. {load_error}')
+    else:
+        reg, clf = artifacts['regressor'], artifacts['classifier']
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            cost = st.number_input('Cost for two (₹)', min_value=0, value=500, step=50)
+            count = st.number_input('Brand outlet count', min_value=1, value=1, step=1)
+            online = st.checkbox('Online ordering', value=True)
+            book = st.checkbox('Table booking')
+        with c2:
+            cuisines = st.multiselect('Cuisines', meta['cuisines'],
+                                      default=[c for c in ('North Indian', 'Chinese') if c in meta['cuisines']])
+            rest_type = st.multiselect('Restaurant types', meta['rest_types'])
+            listed_type = st.selectbox('Listing type', [''] + [t for t in meta['listed_types'] if t],
+                                       format_func=lambda s: s or 'Unknown')
+        with c3:
+            location = st.selectbox('Bangalore locality', meta['locations'],
+                                    format_func=lambda s: s or 'Unknown')
+            coords = dict.fromkeys(COORDINATES, np.nan)
+            if meta['coordinate_fraction'] and st.checkbox('Enter known coordinates'):
+                coords['lat'] = st.number_input('Latitude', 12.5, 13.5, 12.97, format='%.5f')
+                coords['lon'] = st.number_input('Longitude', 77.0, 78.2, 77.59, format='%.5f')
+                coords['restaurants_1km'] = st.number_input('Other mapped outlets within 1 km',
+                                                            min_value=0, value=None, step=1)
+        row = pd.DataFrame([{
+            'cost': cost, 'cuisines': ', '.join(cuisines), 'rest_type': ', '.join(rest_type),
+            'listed_type': listed_type, 'location': location, 'brand_outlet_count': count,
+            'online_order': int(online), 'book_table': int(book), **coords,
+        }])
+        predict = stack_predict if meta['stack'] else predict_rating
+        prediction = predict(reg, row)
+        low, high = intervals(prediction, meta['radius'])
+        raw = clf.predict_proba(row)[:, 1]
+        p = artifacts['calibrator'].predict_proba(raw.reshape(-1, 1))[0, 1]
+        segment = artifacts['segments'].predict(row)[0] + 1
+        m1, m2, m3 = st.columns(3)
+        m1.metric('Predicted rating', f'{prediction[0]:.2f} / 5')
+        m2.metric('Probability of rating ≥ 4.0', f'{p:.0%}')
+        m3.metric('Profile segment', int(segment))
+        st.caption(f'90% conformal interval {low[0]:.2f}–{high[0]:.2f} · Coverage may vary for new outlets.')
+        grid = np.arange(100, 3100, 100)
+        sweep = pd.concat([row] * len(grid), ignore_index=True).assign(cost=grid)
+        st.subheader('Predicted rating by cost')
+        st.line_chart(pd.DataFrame({'Cost for two (₹)': grid, 'Predicted rating': predict(reg, sweep)}),
+                      x='Cost for two (₹)', y='Predicted rating')
+
+with tab_market:
+    render_market_explorer()
 
 with tab_models:
     st.subheader('Repeated brand-grouped cross-validation')
