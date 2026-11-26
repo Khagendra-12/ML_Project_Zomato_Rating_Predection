@@ -85,7 +85,7 @@ def make_schema(df, n_loc=20, n_cuisine=15, n_rt=10):
     return {"locations": top_loc, "rest_types": top_rt, "cuisines": top_c}
 
 
-def build_features(df, schema, include_votes=self.include_votes):
+def build_features(df, schema, include_votes=False):
     X = pd.DataFrame(index=df.index)
     X["log_cost"] = df["log_cost"].values if "log_cost" in df else np.log1p(df["cost"].values)
     X["n_cuisines"] = df["cuisine_list"].apply(len).values
@@ -125,7 +125,7 @@ class RestaurantFeatureTransformer(
         return build_features(
             X,
             self.schema_,
-            include_votes=False
+            include_votes=self.include_votes
         )
 def make_ml_pipeline(model, scale=False):
 

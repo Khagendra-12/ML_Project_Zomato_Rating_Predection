@@ -1,6 +1,8 @@
 # Large files
 data/zomato.csv
 models/*.joblib
+modelsold/*.joblib
+modelsold
 
 # Python
 __pycache__/
