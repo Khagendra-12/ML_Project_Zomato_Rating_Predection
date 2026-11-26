@@ -95,10 +95,12 @@ Coordinate coverage: 0.0%. Cold-start predictions: 2,990.
 | Mean interval width | 1.1926 |
 | Conformal radius | 0.5964 |
 
-| Post-opening review task | RMSE | MAE | R² | Train | Test |
-|---|---:|---:|---:|---:|---:|
-| Review TF-IDF + Ridge | 0.3298 | 0.2519 | 0.4003 | 5811 | 1689 |
-| Mean baseline | 0.4264 | 0.3339 | -0.0026 | 5811 | 1689 |
+| Post-opening comparison | Test RMSE | Test MAE | Test R² | CV RMSE mean ± SD | Train | Test |
+|---|---:|---:|---:|---:|---:|---:|
+| Profile-only CatBoost | 0.3641 | 0.2816 | 0.2691 | 0.3820 ± 0.0102 | 5811 | 1689 |
+| Review TF-IDF + Ridge | 0.3051 | 0.2325 | 0.4867 | 0.3153 ± 0.0096 | 5811 | 1689 |
+| Profile + review TF-IDF + Ridge | 0.3033 | 0.2310 | 0.4928 | 0.3137 ± 0.0083 | 5811 | 1689 |
+| Mean baseline | 0.4264 | 0.3339 | -0.0026 | 0.4348 ± 0.0123 | 5811 | 1689 |
 <!-- results:end -->
 
 ## Limitations

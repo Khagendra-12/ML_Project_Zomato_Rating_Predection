@@ -272,26 +272,146 @@ def profile_segments(df):
 
 
 def review_experiment(train, test):
-    if 'reviews_list' not in train:
+    """Compare profile, text, and combined regression on the same reviewed outlets."""
+    from sklearn.compose import ColumnTransformer
+    from sklearn.impute import SimpleImputer
+    from sklearn.model_selection import GridSearchCV
+
+    from research_features import ProfileFeatures
+
+    if "reviews_list" not in train.columns:
         return None
 
     def scrub(values):
-        return (values.fillna('').str.replace(r'(?i)\brated\s*[:=-]?\s*[0-5](?:\.\d+)?\b', ' ', regex=True)
-                .str.replace(r'(?i)\b[0-5](?:\.\d+)?\s*(?:/\s*5|out of 5|stars?)\b', ' ', regex=True)
-                .str.replace(r'(?i)\b[0-5]\s*[-–]\s*[0-5]\s*stars?\b', ' ', regex=True))
+        text = values.fillna("")
+        patterns = (
+            r"(?i)\brated\s*[:=-]?\s*[0-5](?:\.\d+)?\b",
+            r"(?i)\b[0-5](?:\.\d+)?\s*(?:/\s*5|out of 5|stars?)\b",
+            r"(?i)\b[0-5]\s*[-–]\s*[0-5]\s*stars?\b",
+        )
+        for pattern in patterns:
+            text = text.str.replace(pattern, " ", regex=True)
+        return text
 
-    train_text, test_text = scrub(train['reviews_list']), scrub(test['reviews_list'])
-    a, b = train_text.str.contains(r'\w', regex=True), test_text.str.contains(r'\w', regex=True)
-    if a.sum() < 2 or b.sum() < 2:
+    def reviewed_rows(frame):
+        cleaned = scrub(frame["reviews_list"])
+        # TF-IDF's default tokenizer keeps words of two or more characters.
+        has_words = cleaned.str.contains(r"\b\w\w+\b", regex=True)
+        reviewed = frame.loc[has_words].copy()
+        reviewed["review_text"] = cleaned.loc[has_words]
+        return reviewed.reset_index(drop=True)
+
+    X_train = reviewed_rows(train)
+    X_test = reviewed_rows(test)
+    if X_train["brand"].nunique() < 4 or len(X_test) < 2:
         return None
-    model = make_pipeline(TfidfVectorizer(min_df=2, max_features=25_000, ngram_range=(1, 2)),
-                          Ridge(alpha=10))
-    model.fit(train_text[a], train.loc[a, 'rating'])
-    target = test.loc[b, 'rating']
-    results = [{'Model': 'Review TF-IDF + Ridge', **regression_scores(target, predict_rating(model, test_text[b]))},
-               {'Model': 'Mean baseline', **regression_scores(target, np.full(len(target), train.loc[a, 'rating'].mean()))}]
-    frame = pd.DataFrame(results).assign(Train=int(a.sum()), Test=int(b.sum()))
-    frame.to_csv(OUT / 'review_experiment.csv', index=False)
+
+    y_train = X_train["rating"].to_numpy()
+    y_test = X_test["rating"].to_numpy()
+    folds = list(grouped_folds(X_train, repeats=2))
+
+    def text_vectorizer():
+        return TfidfVectorizer(
+            min_df=2,
+            max_features=25_000,
+            ngram_range=(1, 2),
+            sublinear_tf=True,
+        )
+
+    # ProfileFeatures needs the brand for its internal grouped target encoding.
+    # It uses it to define folds and does not emit the brand as a feature.
+    from research_features import COORDINATES
+
+    profile_columns = [
+        "brand", "cost", "cuisines", "rest_type", "listed_type", "location",
+        "online_order", "book_table", "brand_outlet_count", *COORDINATES,
+    ]
+
+    profile_transformer = make_pipeline(
+        ProfileFeatures(),
+        SimpleImputer(strategy="median", keep_empty_features=True),
+    )
+    combined_features = ColumnTransformer(
+        [
+            ("text", text_vectorizer(), "review_text"),
+            ("profile", profile_transformer, profile_columns),
+        ],
+        sparse_threshold=1.0,
+    )
+
+    candidates = {
+        "Profile-only CatBoost": (
+            profile_pipeline(CatBoostRegressor(
+                iterations=140,
+                random_seed=SEED,
+                thread_count=2,
+                verbose=False,
+                allow_writing_files=False,
+            )),
+            {"model__depth": [4, 6, 7], "model__learning_rate": [.05, .10]},
+        ),
+        "Review TF-IDF + Ridge": (
+            make_pipeline(
+                ColumnTransformer([("text", text_vectorizer(), "review_text")]),
+                Ridge(solver="lsqr"),
+            ),
+            {"ridge__alpha": [1, 3, 10, 30, 100]},
+        ),
+        "Profile + review TF-IDF + Ridge": (
+            make_pipeline(combined_features, Ridge(solver="lsqr")),
+            {"ridge__alpha": [1, 3, 10, 30, 100]},
+        ),
+    }
+
+    def neg_clipped_rmse(estimator, features, actual):
+        return -root_mean_squared_error(actual, predict_rating(estimator, features))
+
+    searches = {}
+    for name, (estimator, params) in candidates.items():
+        print(f"Tuning reviewed-outlet model: {name}", flush=True)
+        search = GridSearchCV(
+            estimator,
+            param_grid=params,
+            scoring=neg_clipped_rmse,
+            cv=folds,
+            refit=True,
+            n_jobs=1,
+            error_score="raise",
+        )
+        searches[name] = search.fit(X_train, y_train)
+
+    # All hyperparameters have been selected before scoring the holdout.
+    results = []
+    for name, search in searches.items():
+        results.append({
+            "Model": name,
+            **regression_scores(y_test, predict_rating(search.best_estimator_, X_test)),
+            "Train": len(X_train),
+            "Test": len(X_test),
+            "CV RMSE": -search.best_score_,
+            "CV RMSE SD": search.cv_results_["std_test_score"][search.best_index_],
+            "Best parameters": json.dumps(search.best_params_, sort_keys=True),
+        })
+
+    baseline_cv = [
+        root_mean_squared_error(
+            y_train[val_idx],
+            np.full(len(val_idx), y_train[fit_idx].mean()),
+        )
+        for fit_idx, val_idx in folds
+    ]
+    results.append({
+        "Model": "Mean baseline",
+        **regression_scores(y_test, np.full(len(y_test), y_train.mean())),
+        "Train": len(X_train),
+        "Test": len(X_test),
+        "CV RMSE": np.mean(baseline_cv),
+        "CV RMSE SD": np.std(baseline_cv),
+        "Best parameters": "",
+    })
+
+    frame = pd.DataFrame(results)
+    frame.to_csv(OUT / "review_experiment.csv", index=False)
     return frame
 
 
@@ -311,10 +431,17 @@ def write_results(cv, heldout, meta, reviews):
     lines.extend(['', '| Held-out result | Value |', '|---|---:|'])
     lines.extend(f'| {key} | {value:.4f} |' for key, value in heldout.items())
     if reviews is not None:
-        lines.extend(['', '| Post-opening review task | RMSE | MAE | R² | Train | Test |',
-                      '|---|---:|---:|---:|---:|---:|'])
-        lines.extend(f'| {name} | {rmse:.4f} | {mae:.4f} | {r2:.4f} | {train} | {test} |'
-                     for name, rmse, mae, r2, train, test in reviews.itertuples(index=False, name=None))
+        lines.extend([
+            '',
+            '| Post-opening comparison | Test RMSE | Test MAE | Test R² | CV RMSE mean ± SD | Train | Test |',
+            '|---|---:|---:|---:|---:|---:|---:|',
+        ])
+        for row in reviews.to_dict('records'):
+            lines.append(
+                f"| {row['Model']} | {row['RMSE']:.4f} | {row['MAE']:.4f} | "
+                f"{row['R²']:.4f} | {row['CV RMSE']:.4f} ± {row['CV RMSE SD']:.4f} | "
+                f"{row['Train']} | {row['Test']} |"
+            )
     readme = ROOT / 'README.md'
     start, end = '<!-- results:start -->', '<!-- results:end -->'
     if readme.exists():
