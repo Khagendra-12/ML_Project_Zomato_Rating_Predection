@@ -1,31 +1,23 @@
-"""
-Shared helpers for the Zomato Restaurant Intelligence project.
-
-Both the notebook and the Streamlit app import from here, so the app builds
-features EXACTLY the same way the models were trained.
-"""
 import re
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
 RAW_CSV = "data/zomato.csv"
 
-# Columns we actually need (skips the huge reviews_list / menu_item text columns
-# so loading takes seconds instead of minutes).
 USE_COLS = [
     "url", "name", "address", "online_order", "book_table", "rate", "votes",
     "location", "rest_type", "dish_liked", "cuisines",
     "approx_cost(for two people)", "listed_in(type)", "listed_in(city)",
 ]
 
-NUMERIC_CORE = ["log_cost", "n_cuisines"]  # continuous columns (used for polynomial features)
+NUMERIC_CORE = ["log_cost", "n_cuisines"]
 
 
-# --------------------------------------------------------------------------
-# Cleaning
-# --------------------------------------------------------------------------
 def parse_rate(x):
-    """'3.8/5' or '3.8 /5' -> 3.8 ; 'NEW', '-', NaN -> NaN."""
     if pd.isna(x):
         return np.nan
     m = re.match(r"^\s*(\d(?:\.\d)?)\s*/\s*5", str(x))
@@ -33,7 +25,6 @@ def parse_rate(x):
 
 
 def parse_cost(x):
-    """'1,200' -> 1200.0 ; NaN -> NaN."""
     if pd.isna(x):
         return np.nan
     try:
@@ -41,9 +32,17 @@ def parse_cost(x):
     except ValueError:
         return np.nan
 
+def normalize_brand(name):
+    if pd.isna(name):
+        return ""
+
+    name = str(name).casefold().strip()
+    name = re.sub(r"[^\w\s]", "", name)
+    name = re.sub(r"\s+", " ", name)
+
+    return name.strip()
 
 def clean_zomato(raw: pd.DataFrame) -> pd.DataFrame:
-    """Raw Kaggle dataframe -> one clean row per restaurant."""
     df = raw.copy()
     df = df.rename(columns={"approx_cost(for two people)": "cost",
                             "listed_in(type)": "listed_type",
@@ -53,8 +52,6 @@ def clean_zomato(raw: pd.DataFrame) -> pd.DataFrame:
     df["online_order"] = (df["online_order"].str.strip().str.lower() == "yes").astype(int)
     df["book_table"] = (df["book_table"].str.strip().str.lower() == "yes").astype(int)
 
-    # The raw file has one row per (restaurant x listing category x city page), so the
-    # same restaurant appears many times. Keep one row per restaurant (most votes).
     df = (df.sort_values("votes", ascending=False)
             .drop_duplicates(subset=["name", "address"], keep="first")
             .reset_index(drop=True))
@@ -62,14 +59,17 @@ def clean_zomato(raw: pd.DataFrame) -> pd.DataFrame:
     df["location"] = df["location"].fillna("Unknown").str.strip()
     df["rest_type"] = df["rest_type"].fillna("Unknown").str.strip()
     df["cuisines"] = df["cuisines"].fillna("").str.strip()
-    # Median-impute cost per location, fall back to global median
-    df["cost"] = df["cost"].fillna(df.groupby("location")["cost"].transform("median"))
-    df["cost"] = df["cost"].fillna(df["cost"].median())
+    df.loc[df["cost"] < 0, "cost"] = np.nan
     df["log_cost"] = np.log1p(df["cost"])
     df["log_votes"] = np.log1p(df["votes"])
     df["cuisine_list"] = df["cuisines"].apply(split_cuisines)
     df["n_cuisines"] = df["cuisine_list"].apply(len)
     df["main_rest_type"] = df["rest_type"].str.split(",").str[0].str.strip()
+
+    df["brand"] = df["name"].apply(normalize_brand)
+    missing = df["brand"].eq("")
+    df.loc[missing, "brand"] = ("__unknown_" + df.index[missing].astype(str))
+
     return df
 
 
@@ -77,11 +77,7 @@ def split_cuisines(s):
     return [c.strip() for c in str(s).split(",") if c.strip()]
 
 
-# --------------------------------------------------------------------------
-# Feature engineering (schema-based so the app can rebuild identical columns)
-# --------------------------------------------------------------------------
 def make_schema(df, n_loc=20, n_cuisine=15, n_rt=10):
-    """Decide which categories become one-hot columns (learned from TRAIN data only)."""
     top_loc = df["location"].value_counts().head(n_loc).index.tolist()
     top_rt = df["main_rest_type"].value_counts().head(n_rt).index.tolist()
     all_c = pd.Series([c for lst in df["cuisine_list"] for c in lst])
@@ -89,9 +85,7 @@ def make_schema(df, n_loc=20, n_cuisine=15, n_rt=10):
     return {"locations": top_loc, "rest_types": top_rt, "cuisines": top_c}
 
 
-def build_features(df, schema, include_votes=False):
-    """Clean dataframe (needs cost, cuisine_list, location, main_rest_type,
-    online_order, book_table [, votes]) -> numeric feature matrix."""
+def build_features(df, schema, include_votes=self.include_votes):
     X = pd.DataFrame(index=df.index)
     X["log_cost"] = df["log_cost"].values if "log_cost" in df else np.log1p(df["cost"].values)
     X["n_cuisines"] = df["cuisine_list"].apply(len).values
@@ -107,9 +101,49 @@ def build_features(df, schema, include_votes=False):
         X["log_votes"] = np.log1p(df["votes"].values)
     return X
 
+class RestaurantFeatureTransformer(
+    BaseEstimator,
+    TransformerMixin
+):
+    def __init__(self, n_loc=20, n_cuisine=15, n_rt=10, include_votes=False):
+        self.n_loc = n_loc
+        self.n_cuisine = n_cuisine
+        self.n_rt = n_rt
+        self.include_votes = include_votes
+
+    def fit(self, X, y=None):
+        self.schema_ = make_schema(
+            X,
+            n_loc=self.n_loc,
+            n_cuisine=self.n_cuisine,
+            n_rt=self.n_rt
+        )
+
+        return self
+
+    def transform(self, X):
+        return build_features(
+            X,
+            self.schema_,
+            include_votes=False
+        )
+def make_ml_pipeline(model, scale=False):
+
+    steps = [
+        ("features", RestaurantFeatureTransformer()),
+        ("imputer", SimpleImputer(strategy="median"))
+    ]
+
+    if scale:
+        steps.append(
+            ("scaler", StandardScaler())
+        )
+
+    steps.append(("model", model))
+
+    return Pipeline(steps)
 
 def make_user_row(cost, cuisines, location, rest_type, online_order, book_table, votes=0):
-    """Used by the Streamlit app: turn form inputs into a one-row 'clean' dataframe."""
     return pd.DataFrame([{
         "cost": float(cost),
         "log_cost": np.log1p(float(cost)),
@@ -122,22 +156,37 @@ def make_user_row(cost, cuisines, location, rest_type, online_order, book_table,
     }])
 
 
-# --------------------------------------------------------------------------
-# Metrics
-# --------------------------------------------------------------------------
-def classification_metrics(y_true, y_pred, y_score=None):
-    from sklearn.metrics import (accuracy_score, precision_score, recall_score,
-                                 f1_score, confusion_matrix, roc_auc_score)
-    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+def classification_metrics(y_true, y_pred, y_score=None, y_prob=None):
+
+    from sklearn.metrics import (
+        accuracy_score, precision_score, recall_score,
+        f1_score, confusion_matrix, roc_auc_score,
+        average_precision_score, brier_score_loss
+    )
+
+    tn, fp, fn, tp = confusion_matrix(
+        y_true, y_pred, labels=[0, 1]
+    ).ravel()
+
     out = {
         "Accuracy": accuracy_score(y_true, y_pred),
-        "Precision": precision_score(y_true, y_pred, zero_division=0),
-        "Recall (Sensitivity)": recall_score(y_true, y_pred),
+        "Precision": precision_score(
+            y_true, y_pred, zero_division=0
+        ),
+        "Recall (Sensitivity)": recall_score(
+            y_true, y_pred, zero_division=0
+        ),
         "Specificity": tn / (tn + fp) if (tn + fp) else np.nan,
-        "F1": f1_score(y_true, y_pred),
+        "F1": f1_score(y_true, y_pred, zero_division=0)
     }
+
     if y_score is not None:
         out["ROC-AUC"] = roc_auc_score(y_true, y_score)
+        out["AP"] = average_precision_score(y_true, y_score)
+
+    if y_prob is not None:
+        out["Brier Score"] = brier_score_loss(y_true, y_prob)
+
     return out
 
 
