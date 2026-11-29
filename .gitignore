@@ -1,6 +1,7 @@
 # Large files
 data/zomato.csv
 models/*.joblib
+models/*.pkl
 modelsold/*.joblib
 modelsold
 

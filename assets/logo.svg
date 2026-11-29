@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="40" viewBox="0 0 250 40">
+  <rect width="40" height="40" rx="10" fill="#E03546"/>
+  <path d="M11 11h18v4.2L17.4 25H29v4H11v-4.2L22.6 15H11z" fill="#fff"/>
+  <text x="50" y="18" font-family="Poppins, Helvetica, Arial, sans-serif" font-size="18" font-weight="800" fill="#E03546">Zomato</text>
+  <text x="50" y="36" font-family="Poppins, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1C1C1C">Restaurant Buddy</text>
+</svg>

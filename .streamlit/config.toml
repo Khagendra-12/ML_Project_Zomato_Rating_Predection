@@ -1,0 +1,15 @@
+[theme]
+base = "light"
+primaryColor = "#E03546"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F7F7F8"
+textColor = "#1C1C1C"
+font = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+headingFont = "Poppins:https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap"
+baseRadius = "12px"
+borderColor = "#E4E4E7"
+showWidgetBorder = true
+chartCategoricalColors = ["#E03546", "#256FA8"]
+
+[client]
+toolbarMode = "minimal"
